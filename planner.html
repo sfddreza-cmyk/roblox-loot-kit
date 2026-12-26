@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drop planner · Roblox Loot Kit</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101920;color:#edf6ff;font:16px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:5vw 4vw}
+h1{font-size:clamp(32px,6vw,52px);letter-spacing:-.045em;margin:0}
+p{color:#b5c8d6;margin:6px 0 22px}
+small,strong{color:#65e9bf;font-weight:700}
+section{background:#182832;padding:20px;border-radius:14px;margin:20px 0}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr 38px;gap:8px;align-items:center;margin:10px 0}
+input,button,textarea,select{font:inherit;min-width:0;color:inherit;background:#101920;border:1px solid #456170;border-radius:7px;padding:9px}
+button{cursor:pointer;color:#65e9bf;font-weight:bold}
+button:hover,button:focus{background:#234a45}
+label{display:inline-grid;gap:5px;margin:6px 10px 6px 0;max-width:100%}
+input[type=number]{width:100%}
+textarea{width:100%;font:14px/1.6 monospace;margin:10px 0;min-height:170px;resize:vertical}
+output{display:block;font-size:18px;margin-top:14px;color:#65e9bf}
+output.error{color:#ffb493}
+#band{display:flex;height:9px;border-radius:6px;overflow:hidden;margin:18px 0}
+.row span{font-size:14px;color:#c2d4de;overflow-wrap:anywhere}
+</style>
+<main>
+<small>ROBLOX LOOT KIT</small>
+<h1>Drop planner</h1>
+<p>Balance a loot table, check the odds and copy the code into a server Script. Changes stay in this tab.</p>
+<section>
+<div class="row"><strong>Reward</strong><strong>Weight</strong><strong>Base odds</strong></div>
+<div id="rows"></div>
+<div id="band" aria-hidden="true"></div>
+<button id="add">+ Add reward</button>
+</section>
+<section>
+<label>Tracked reward<select id="target"></select></label>
+<label>Attempts<input type="number" id="tries" min="1" value="10"></label>
+<label>Guarantee on roll (0 = off)<input type="number" id="limit" min="0" value="20"></label>
+<output id="result" aria-live="polite"></output>
+<p>Starting with zero misses. A hit resets the counter. Base odds apply until the guaranteed roll.</p>
+</section>
+<strong>Server code</strong>
+<textarea id="code" readonly aria-label="Generated Lua"></textarea>
+<button id="copy">Copy Lua</button>
+</main>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const rows = get("rows"), target = get("target"), code = get("code");
+let serial = 0;
+
+function addRow(name, weight) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.dataset.id = String(++serial);
+    row.innerHTML = '<input aria-label="Reward name"><input aria-label="Weight" type="number" min="1"><span></span><button aria-label="Remove reward">×</button>';
+    row.children[0].value = name;
+    row.children[1].value = weight;
+    row.lastChild.onclick = () => { row.remove(); update(); };
+    rows.append(row);
+    update();
+}
+
+function percent(p) {
+    if (p > 0 && p < 0.000001) return "<0.0001%";
+    if (p < 1 && p > 0.999999) return ">99.9999%";
+    return Number((100 * p).toFixed(4)) + "%";
+}
+
+function update() {
+    const selected = target.value;
+    target.replaceChildren();
+    get("band").replaceChildren();
+    code.value = "";
+    get("copy").disabled = true;
+    get("copy").textContent = "Copy Lua";
+    const data = Array.from(rows.children, row => {
+        const name = row.children[0].value.trim();
+        const weight = row.children[1].valueAsNumber;
+        row.children[2].textContent = "—";
+        const opt = new Option(name, row.dataset.id);
+        target.add(opt);
+        if (selected === opt.value) target.value = selected;
+        return {name, weight, row};
+    });
+    const result = get("result");
+    result.className = "error";
+    if (!data.length) return result.textContent = "Add a reward to start.";
+    if (data.some(d => !d.name || /[\x00-\x1f]/.test(d.name)) ||
+        new Set(data.map(d => d.name)).size !== data.length)
+        return result.textContent = "Use distinct, nonempty reward names without control characters.";
+    const total = data.reduce((sum, d) => sum + d.weight, 0);
+    if (data.some(d => !Number.isInteger(d.weight) || d.weight < 1) || total > 2147483647)
+        return result.textContent = "Use positive whole weights adding up to 2,147,483,647 or less.";
+    const attempts = get("tries").valueAsNumber, limit = get("limit").valueAsNumber;
+    if (!Number.isSafeInteger(attempts) || attempts < 1 || !Number.isSafeInteger(limit) || limit < 0)
+        return result.textContent = "Enter whole numbers. Attempts start at 1 and guarantee starts at 0.";
+    data.forEach(({row, weight}, i) => {
+        row.children[2].textContent = percent(weight / total);
+        const bar = document.createElement("div");
+        bar.style.flex = String(weight);
+        bar.style.background = "hsl(" + (160 + i * 65) + " 70% 68%)";
+        get("band").append(bar);
+    });
+    const chosen = data[target.selectedIndex];
+    const p = chosen.weight / total;
+    const certain = p === 1 || (limit > 0 && attempts >= limit);
+    const chance = certain ? 1 : -Math.expm1(attempts * Math.log1p(-p));
+    result.className = "";
+    result.textContent = (chance === 1 && !certain ? ">99.9999%" : percent(chance))
+        + " chance of at least one " + chosen.name + " in " + attempts + " attempt(s).";
+    const quote = JSON.stringify;
+    const lines = data.map(d => "    {" + quote(d.name) + ", " + d.weight + "},");
+    code.value = ['local Kit = require(game.ServerScriptService.LootKit)', 'local drops = {',
+        ...lines, '}', limit ? 'local roll = Kit.newPityPool(drops, ' + quote(chosen.name) + ', ' + limit + ')'
+        : 'local roll = Kit.newPool(drops)', limit ? '-- Keep nextMisses per player for the next call.' : '',
+        limit ? 'local reward, nextMisses, forced = roll(0)' : 'local reward = roll()', 'print(reward)'].join("\n");
+    get("copy").disabled = false;
+}
+get("add").onclick = () => addRow("", 1);
+get("copy").onclick = async () => {
+    try {
+        await navigator.clipboard.writeText(code.value);
+        get("copy").textContent = "Copied";
+    } catch {
+        code.select();
+        get("copy").textContent = "Selected · press Ctrl/Cmd+C";
+    }
+};
+document.addEventListener("input", update);
+addRow("Scrap", 75);
+addRow("Motor", 20);
+addRow("Core", 5);
+target.selectedIndex = 2;
+update();
+</script>
+</html>

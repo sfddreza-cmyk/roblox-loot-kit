@@ -63,4 +63,33 @@ function LootKit.newCooldown(seconds, clock)
     return gate
 end
 
+-- Guarantee one designated reward by the Nth attempt. The caller owns
+-- the miss count so it can be saved with the player's inventory.
+function LootKit.newPityPool(rows, target, limit)
+    local roll = LootKit.newPool(rows)
+    assert(type(limit) == "number" and limit >= 1 and limit % 1 == 0,
+        "expected a positive integer limit")
+    local found = false
+    for _, row in ipairs(rows) do
+        if row[1] == target then
+            found = true
+            break
+        end
+    end
+    assert(found, "guaranteed reward must be in the pool")
+
+    return function(misses, draw)
+        assert(type(misses) == "number" and misses >= 0 and misses % 1 == 0,
+            "expected a nonnegative integer miss count")
+        if misses >= limit - 1 then
+            return target, 0, true
+        end
+        local reward = roll(draw)
+        if reward == target then
+            return reward, 0, false
+        end
+        return reward, misses + 1, false
+    end
+end
+
 return LootKit

@@ -1,7 +1,8 @@
 -- Place this Script beside the LootKit ModuleScript in ServerScriptService.
 local Players = game:GetService("Players")
 local Kit = require(script.Parent:WaitForChild("LootKit"))
-local roll = Kit.newPool({{"Scrap", 75}, {"Motor", 20}, {"Core", 5}})
+local roll = Kit.newPityPool({{"Scrap", 75}, {"Motor", 20}, {"Core", 5}}, "Core", 20)
+local misses = {}
 local gate = Kit.newCooldown(5)
 local prompt = workspace:WaitForChild("JunkPile"):WaitForChild("ProximityPrompt")
 
@@ -13,10 +14,14 @@ prompt.Triggered:Connect(function(player)
         return
     end
     if gate:try(player.UserId) then
-        print(player.Name, "found", roll())
+        local id = player.UserId
+        local reward, nextCount, forced = roll(misses[id] or 0)
+        misses[id] = nextCount
+        print(player.Name, "found", reward, "misses", nextCount, "guaranteed", forced)
     end
 end)
 
 Players.PlayerRemoving:Connect(function(player)
+    misses[player.UserId] = nil
     gate:clear(player.UserId)
 end)
